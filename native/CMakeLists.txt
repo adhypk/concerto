@@ -23,5 +23,9 @@ endif()
 
 set_target_properties(concerto_core PROPERTIES
     OUTPUT_NAME "concerto_core"
+    # c_api.cpp uses plain `extern "C"` with no __declspec(dllexport); MSVC
+    # would otherwise export nothing and the ctypes bridge would fail with
+    # AttributeError on the first symbol lookup. Ignored on MinGW/ELF.
+    WINDOWS_EXPORT_ALL_SYMBOLS ON
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
 )

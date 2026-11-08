@@ -31,6 +31,57 @@ from .rms import GainController, bandlimit, bandlimit_sos
 
 CHUNK = 1 << 14  # 16384 samples per processing block (~0.34 s @ 48 kHz)
 
+# Range guards for values that reach scipy filters, array sizing, or the
+# native ctypes struct. Values outside these bounds are clamped rather than
+# trusted: an unchecked `filter_order` overflows the native SOS array, and
+# `gain_min > gain_max` is undefined behaviour for std::clamp.
+FILTER_ORDER_RANGE = (1, 8)          # native core supports <= 4 (2 hp + 2 lp)
+MID_FILL_RANGE = (0.0, 4.0)
+
+
+def _clamp_number(value, lo: float, hi: float, default: float) -> float:
+    """Coerce to float, replacing non-numeric/NaN input, then clamp."""
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return default
+    if v != v:  # NaN
+        return default
+    return float(min(max(v, lo), hi))
+
+
+def _sanitize_config(cfg: dict) -> dict:
+    """Clamp every user-supplied render parameter into a supported range."""
+    cfg["filter_order"] = int(round(_clamp_number(
+        cfg.get("filter_order", 4), *FILTER_ORDER_RANGE, 4)))
+    cfg["highpass_hz"] = _clamp_number(cfg.get("highpass_hz", 150.0), 20.0, 2000.0, 150.0)
+    cfg["lowpass_hz"] = _clamp_number(cfg.get("lowpass_hz", 8000.0), 200.0, 20000.0, 8000.0)
+    if cfg["lowpass_hz"] <= cfg["highpass_hz"]:
+        cfg["highpass_hz"], cfg["lowpass_hz"] = 150.0, 8000.0
+    cfg["surround_gain"] = _clamp_number(cfg.get("surround_gain", 0.25), 0.0, 4.0, 0.25)
+    cfg["stereo_beta"] = _clamp_number(cfg.get("stereo_beta", 0.25), 0.0, 0.98, 0.25)
+    cfg["target_rms_ratio"] = _clamp_number(cfg.get("target_rms_ratio", 0.35), 0.0, 10.0, 0.35)
+    cfg["rms_window_s"] = _clamp_number(cfg.get("rms_window_s", 0.4), 0.01, 5.0, 0.4)
+    cfg["gain_tau_s"] = _clamp_number(cfg.get("gain_tau_s", 2.0), 0.01, 60.0, 2.0)
+    cfg["gain_min"] = _clamp_number(cfg.get("gain_min", 0.0), 0.0, 4.0, 0.0)
+    cfg["gain_max"] = _clamp_number(cfg.get("gain_max", 2.0), 0.0, 4.0, 2.0)
+    if cfg["gain_max"] < cfg["gain_min"]:
+        cfg["gain_min"], cfg["gain_max"] = cfg["gain_max"], cfg["gain_min"]
+    cfg["mid_fill_gain"] = _clamp_number(cfg.get("mid_fill_gain", 0.3548), *MID_FILL_RANGE, 0.3548)
+    beta_min = _clamp_number(cfg.get("beta_min", 0.15), 0.0, 0.98, 0.15)
+    beta_max = _clamp_number(cfg.get("beta_max", 0.90), 0.0, 0.98, 0.90)
+    if beta_min > beta_max:
+        beta_min, beta_max = beta_max, beta_min
+    cfg["beta_min"], cfg["beta_max"] = beta_min, beta_max
+    cfg["beta_tau_s"] = _clamp_number(cfg.get("beta_tau_s", 1.5), 0.01, 60.0, 1.5)
+    # These two were read from TOML by callers but never emitted here, so the
+    # configured value was silently replaced by a hard-coded 1.5 s fallback.
+    cfg["transition_tau_s"] = _clamp_number(
+        cfg.get("transition_tau_s", 2.0), 0.01, 60.0, 2.0)
+    cfg["transient_tau_s"] = _clamp_number(
+        cfg.get("transient_tau_s", 0.05), 0.001, 10.0, 0.05)
+    return cfg
+
 
 @dataclass
 class RenderConfig:
@@ -86,7 +137,7 @@ def load_config(path: str | Path) -> dict:
         raw.get("centre", {}),
         raw.get("adaptive", {}),
     )
-    return {
+    cfg = {
         "layout": out.get("layout", "7.1"),
         "bit_depth": out.get("bit_depth", 24),
         "preserve_front": out.get("preserve_front", True),
@@ -116,7 +167,10 @@ def load_config(path: str | Path) -> dict:
         "beta_min": adv.get("beta_min", 0.15),
         "beta_max": adv.get("beta_max", 0.90),
         "beta_tau_s": adv.get("beta_tau_s", 1.5),
+        "transition_tau_s": adv.get("transition_tau_s", 2.0),
+        "transient_tau_s": adv.get("transient_tau_s", 0.05),
     }
+    return _sanitize_config(cfg)
 
 
 class UpmixRenderer:

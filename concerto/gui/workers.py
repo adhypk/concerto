@@ -7,7 +7,6 @@ validation, benchmarking, AI separation, and native core builds.
 from __future__ import annotations
 
 import json
-import os
 import subprocess
 import sys
 import time
@@ -27,6 +26,32 @@ from ..dsp.upmix import CHUNK, derive_5_1_from_7_1, load_config
 from ..native import make_renderer
 from ..validate.tests import (detect_channel_frequencies, routing_test_signal,
                               validate_file)
+
+
+def _configs_dir() -> Path:
+    """Resolve the bundled configs directory without consulting the CWD.
+
+    A working-directory-first lookup lets a stray ``configs/default.toml``
+    silently override the render parameters (including native DSP struct
+    fields), so frozen builds search the PyInstaller bundle and the executable
+    directory only.
+    """
+    if getattr(sys, "frozen", False):
+        roots = []
+        if hasattr(sys, "_MEIPASS"):
+            roots.append(Path(sys._MEIPASS))
+        roots.append(Path(sys.executable).parent)
+    else:
+        roots = [Path(__file__).resolve().parent.parent.parent]
+    for root in roots:
+        candidate = root / "configs"
+        if candidate.is_dir():
+            return candidate
+    return roots[0] / "configs"
+
+
+def _default_config_path() -> Path:
+    return _configs_dir() / "default.toml"
 
 
 class RenderWorker(QThread):
@@ -84,12 +109,10 @@ class RenderWorker(QThread):
                 "centre_mode": "disabled", "mid_fill_gain": 0.3548, "vocal_gain_db": -6.0,
                 "adaptive": False, "adaptive_beta": False, "beta_min": 0.15,
                 "beta_max": 0.90, "beta_tau_s": 1.5,
+                "transition_tau_s": 2.0, "transient_tau_s": 0.05,
             }
             try:
-                base_p = Path("configs/default.toml")
-                if not base_p.exists():
-                    base_p = Path(__file__).resolve().parent.parent.parent / "configs" / "default.toml"
-                defaults.update(load_config(base_p))
+                defaults.update(load_config(_default_config_path()))
             except Exception:
                 pass
 
@@ -228,13 +251,16 @@ class RenderWorker(QThread):
 
                 if stems is not None:
                     self.status_signal.emit("Evaluating AI stems with acceptance harness...")
-                    try:
-                        from ..ai.harness import evaluate_stems
-                        rep = evaluate_stems(buf.left, buf.right, stems, buf.sample_rate)
-                        if not rep.passed:
-                            self.status_signal.emit("Warning: Stems did not meet strict harness thresholds (kept)")
-                    except Exception as e:
-                        self.status_signal.emit(f"AI harness evaluation note: {e}")
+                    from ..ai.harness import evaluate_stems
+                    rep = evaluate_stems(buf.left, buf.right, stems, buf.sample_rate)
+                    if not rep.passed:
+                        failed = "; ".join(
+                            f"{c['check']}: {c['detail']}"
+                            for c in rep.checks if not c["passed"])
+                        # Blocking: never write a master built from stems that
+                        # failed the milestone-4 acceptance gate.
+                        raise RuntimeError(
+                            f"AI acceptance criteria not met: {failed}")
 
             schedules = None
             if self.mode == "adaptive" and cfg.get("adaptive_beta"):
@@ -469,18 +495,13 @@ class BenchmarkWorker(QThread):
             buf, meta = decode_stereo(self.input_path)
             results = {}
             total_prof = len(self.profiles)
-            repo_root = Path(__file__).resolve().parent.parent.parent
-            default_cfg = repo_root / "configs" / "default.toml"
+            default_cfg = _default_config_path()
 
             for idx, profile in enumerate(self.profiles):
                 self.progress_signal.emit(idx, total_prof, f"Benchmarking profile: {profile}")
                 prof_clean = profile.lower().strip()
                 cfg_filename = "default.toml" if prof_clean in ("baseline", "default") else f"{prof_clean}.toml"
-                candidates = [
-                    Path("configs") / cfg_filename,
-                    repo_root / "configs" / cfg_filename,
-                    Path(cfg_filename),
-                ]
+                candidates = [_configs_dir() / cfg_filename]
                 cfg_path = candidates[0]
                 for c in candidates:
                     if c.is_file():

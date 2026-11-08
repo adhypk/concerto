@@ -14,10 +14,22 @@ datas = [
 ]
 
 binaries = []
-dll_path = repo_root / "native" / "build" / "bin" / "libconcerto_core.dll"
-if dll_path.exists():
-    binaries.append((str(dll_path), "."))
-    binaries.append((str(dll_path), "native/build/bin"))
+# MinGW emits libconcerto_core.dll; MSVC emits concerto_core.dll. Accept both
+# and fail the build loudly instead of silently shipping the Python fallback.
+native_bin = repo_root / "native" / "build" / "bin"
+dll_names = ("libconcerto_core.dll", "concerto_core.dll",
+             "libconcerto_core.so", "libconcerto_core.dylib")
+dll_path = next((native_bin / n for n in dll_names if (native_bin / n).exists()), None)
+if dll_path is None:
+    raise SystemExit(
+        f"FATAL: native DSP core not found in {native_bin} "
+        f"(looked for {', '.join(dll_names)}).\n"
+        "Build it first:\n"
+        "  cmake -S native -B native/build -DCMAKE_BUILD_TYPE=Release\n"
+        "  cmake --build native/build --config Release"
+    )
+binaries.append((str(dll_path), "."))
+binaries.append((str(dll_path), "native/build/bin"))
 
 hidden_imports = [
     "concerto",

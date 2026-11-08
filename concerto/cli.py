@@ -139,13 +139,13 @@ def cmd_render(args: argparse.Namespace) -> int:
         from .ai.harness import HarnessConfig, evaluate_stems
         rep = evaluate_stems(buf.left, buf.right, stems, buf.sample_rate)
         if not rep.passed:
-            # Advisory only: the render continues. Stem quality problems
-            # affect the vocal-centre contribution, not the DSP mix.
-            print("WARNING: AI acceptance criteria not met - stems kept:",
-                  file=sys.stderr)
+            # Blocking: a master must never be cut from stems that failed the
+            # milestone-4 acceptance gate. Abort instead of shipping it.
+            print("ERROR: AI acceptance criteria not met:", file=sys.stderr)
             for c in rep.checks:
                 if not c["passed"]:
                     print(f"  {c['check']}: {c['detail']}", file=sys.stderr)
+            return 3
         else:
             print("AI acceptance criteria passed:",
                   rep.metrics.get("recombination_db"), "dB recombination")

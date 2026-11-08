@@ -8,7 +8,9 @@ All file I/O stays in Python (libsndfile) — the native core is pure DSP.
 from __future__ import annotations
 
 import ctypes as ct
+import warnings
 from pathlib import Path
+from typing import Callable
 
 import numpy as np
 
@@ -18,6 +20,9 @@ from .dsp.upmix import CHUNK, UpmixRenderer  # Python reference + chunk size
 
 _CHUNK = 1 << 14  # 16384 samples per processing block (~0.34 s @ 48 kHz)
 assert _CHUNK == CHUNK
+# Must match UpmixRenderer::kMaxSections in native/include/concerto/kernels.hpp;
+# the ctypes `sos` array is sized from the same number.
+MAX_SOS_SECTIONS = 4
 
 
 class NativeCoreUnavailable(RuntimeError):
@@ -52,7 +57,7 @@ class _CcRendererParams(ct.Structure):
         ("sample_rate", ct.c_int32),
         ("surround_gain", ct.c_double),
         ("n_sos_sections", ct.c_int32),
-        ("sos", ct.c_double * (4 * 6)),
+        ("sos", ct.c_double * (MAX_SOS_SECTIONS * 6)),
         ("a_sl", ct.c_double * 3),
         ("a_sr", ct.c_double * 3),
         ("a_bl", ct.c_double * 3),
@@ -82,16 +87,27 @@ class NativeUpmixRenderer:
         path = _find_library()
         if path is None:
             raise NativeCoreUnavailable("native concerto_core library not found")
-        self._lib = ct.CDLL(str(path))
+        try:
+            self._lib = ct.CDLL(str(path))
+        except OSError as exc:
+            raise NativeCoreUnavailable(
+                f"cannot load native core {path}: {exc}") from exc
         lib = self._lib
-        lib.cc_renderer_new.restype = ct.c_void_p
-        lib.cc_renderer_new.argtypes = [ct.POINTER(_CcRendererParams)]
-        lib.cc_renderer_free.argtypes = [ct.c_void_p]
-        lib.cc_renderer_set_stereo_beta.argtypes = [ct.c_void_p, ct.c_double]
-        lib.cc_renderer_set_dsp_params.argtypes = [ct.c_void_p, ct.c_double, ct.c_double]
-        lib.cc_renderer_process.restype = ct.c_int
-        lib.cc_renderer_process.argtypes = [ct.c_void_p] + [ct.POINTER(ct.c_float)] * 10 + [ct.c_int32]
-        lib.cc_analyze_stereo.restype = ct.c_int
+        try:
+            lib.cc_renderer_new.restype = ct.c_void_p
+            lib.cc_renderer_new.argtypes = [ct.POINTER(_CcRendererParams)]
+            lib.cc_renderer_free.argtypes = [ct.c_void_p]
+            lib.cc_renderer_set_stereo_beta.argtypes = [ct.c_void_p, ct.c_double]
+            lib.cc_renderer_set_dsp_params.argtypes = [ct.c_void_p, ct.c_double, ct.c_double]
+            lib.cc_renderer_process.restype = ct.c_int
+            lib.cc_renderer_process.argtypes = [ct.c_void_p] + [ct.POINTER(ct.c_float)] * 10 + [ct.c_int32]
+            lib.cc_analyze_stereo.restype = ct.c_int
+        except AttributeError as exc:
+            # A DLL built without the expected exports (e.g. MSVC without
+            # WINDOWS_EXPORT_ALL_SYMBOLS) must degrade to the Python
+            # reference instead of raising out of the bridge.
+            raise NativeCoreUnavailable(
+                f"native core {path} is missing required exports: {exc}") from exc
 
         sos = config.pop("_sos_flat", None)
         if sos is None:
@@ -105,10 +121,18 @@ class NativeUpmixRenderer:
                             btype="lowpass", fs=sample_rate, output="sos")
             sos = [c for sec in (*sos_hp, *sos_lp) for c in sec]
 
+        n_sos_sections = len(sos) // 6
+        if n_sos_sections > MAX_SOS_SECTIONS:
+            # filter_order > 4 needs more sections than the C struct holds;
+            # make_renderer() falls back to the Python reference.
+            raise NativeCoreUnavailable(
+                f"filter needs {n_sos_sections} SOS sections; native core "
+                f"supports {MAX_SOS_SECTIONS} (reduce filter_order)")
+
         params = _CcRendererParams(
             sample_rate=sample_rate,
             surround_gain=float(config["surround_gain"]),
-            n_sos_sections=len(sos) // 6,
+            n_sos_sections=n_sos_sections,
             decorrelate=1 if config["decorrelate"] else 0,
             extraction=1 if config.get("extraction", "stereo_difference") == "stereo_difference" else 0,
             stereo_beta=float(config.get("stereo_beta", 0.25)),
@@ -139,6 +163,11 @@ class NativeUpmixRenderer:
         self.layout = INTERNAL_7_1
         self.layout_name = INTERNAL_7_1.name
         self._lib_ref = lib  # keep alive
+        # The C side overwrites both live values on every set_dsp_params()
+        # call, so Python must resend the last-known value of whichever one
+        # was not supplied in this block (see render_block).
+        self._live_gain_mult = 1.0
+        self._live_decorr = 1.0
 
     def render_block(self, left: np.ndarray, right: np.ndarray,
                      beta: float | None = None,
@@ -153,11 +182,15 @@ class NativeUpmixRenderer:
             lib.cc_renderer_set_stereo_beta(
                 ct.c_void_p(self._handle),
                 float(np.clip(beta, 0.05, 0.98)))
+        if gain is not None:
+            self._live_gain_mult = float(np.clip(gain, 0.25, 4.0))
+        if decorr is not None:
+            self._live_decorr = float(np.clip(decorr, 0.0, 1.0))
         if gain is not None or decorr is not None:
             lib.cc_renderer_set_dsp_params(
                 ct.c_void_p(self._handle),
-                float(np.clip(gain, 0.25, 4.0)) if gain is not None else 1.0,
-                float(np.clip(decorr, 0.0, 1.0)) if decorr is not None else 1.0)
+                self._live_gain_mult,
+                self._live_decorr)
 
         outs = [np.empty(n, dtype=np.float32) for _ in range(8)]
         rc = lib.cc_renderer_process(
@@ -212,11 +245,14 @@ def native_analyze_stereo(left: np.ndarray, right: np.ndarray, sample_rate: int,
     path = _find_library()
     if path is None:
         raise NativeCoreUnavailable("native concerto_core library not found")
-    lib = ct.CDLL(str(path))
-    lib.cc_analyze_stereo.restype = ct.c_int
-    lib.cc_analyze_stereo.argtypes = [ct.POINTER(ct.c_double), ct.POINTER(ct.c_double),
-                                      ct.c_int64, ct.c_int32, ct.c_int32, ct.c_int32] + \
-                                     [ct.POINTER(ct.c_double)] * 6
+    try:
+        lib = ct.CDLL(str(path))
+        lib.cc_analyze_stereo.restype = ct.c_int
+        lib.cc_analyze_stereo.argtypes = [ct.POINTER(ct.c_double), ct.POINTER(ct.c_double),
+                                          ct.c_int64, ct.c_int32, ct.c_int32, ct.c_int32] + \
+                                         [ct.POINTER(ct.c_double)] * 6
+    except (OSError, AttributeError) as exc:
+        raise NativeCoreUnavailable(f"cannot load native core {path}: {exc}") from exc
     l = np.ascontiguousarray(left, dtype=np.float64)
     r = np.ascontiguousarray(right, dtype=np.float64)
     bins = fft_size // 2 + 1
@@ -239,6 +275,9 @@ def make_renderer(sample_rate: int, config: dict) -> UpmixRenderer | NativeUpmix
     if library_available():
         try:
             return NativeUpmixRenderer(sample_rate, dict(config))
-        except NativeCoreUnavailable:
-            pass
+        except Exception as exc:
+            # A broken or incompatible build must degrade to the Python
+            # reference rather than crash the CLI/GUI mid-render.
+            warnings.warn(f"native core unavailable, using Python reference: {exc}",
+                          RuntimeWarning, stacklevel=2)
     return UpmixRenderer(sample_rate, config)
