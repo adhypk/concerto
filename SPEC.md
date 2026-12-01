@@ -5,14 +5,14 @@
 | Property | Specification |
 | --- | --- |
 | Application | Offline CLI (consumer UI later) |
-| Input | Stereo FLAC, WAV |
+| Input | Stereo FLAC, WAV, AIFF, plus FFmpeg-readable audio including M4A/AAC/MP4, MP3, and Opus |
 | Output | 5.1 and 7.1 FLAC |
 | Internal processing | Float32 |
 | Analysis precision | Float64 where beneficial |
 | Native DSP (target) | C++20 (post-validation port; Milestone 1 = Python/numpy/scipy) |
 | FFT | numpy/scipy now; PFFFT or FFTW in native port |
 | AI inference (later) | ONNX Runtime; Demucs / BS-RoFormer candidates |
-| Audio I/O | libsndfile (soundfile); FFmpeg available for layout remux |
+| Audio I/O | libsndfile (soundfile) for FLAC/WAV/AIFF; FFmpeg CLI for compressed inputs; Windows x64 bundle supplies FFmpeg 9.0.1 and ffprobe |
 | Processing | Offline, non-real-time |
 | Primary mode | Adaptive |
 | Original preservation | Mandatory — source never modified |

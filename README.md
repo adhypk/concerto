@@ -24,6 +24,7 @@ Complete specifications, mathematical derivations, and QA criteria are documente
 - **Operating System**: Windows 10/11 (x64), Linux (x86_64), or macOS (Apple Silicon / Intel).
 - **Python**: Python 3.10+ (tested through 3.15).
 - **Core DSP Dependencies**: `numpy>=1.24.0`, `scipy>=1.10.0`, `soundfile>=0.12.0`.
+- **Compressed audio input**: Windows x64 includes FFmpeg 9.0.1 for M4A/AAC/MP4, MP3, and Opus; Linux/macOS source runs need ffmpeg and ffprobe on PATH. FLAC, WAV, and AIFF use libsndfile.
 - **Desktop GUI Dependencies**: `PySide6>=6.6.0`, `pyqtgraph>=0.13.0`, `sounddevice>=0.4.6`.
 - **Optional AI Dependencies**: `torch>=2.0.0`, `demucs>=4.0.0`.
 - **C++ Compiler** (optional, for rebuilding native core): CMake 3.20+ with MinGW-w64, MSVC, GCC 11+, or Clang 13+.
@@ -102,8 +103,11 @@ python -m concerto render track.flac --layout 7.1 --mode adaptive --ai on --out 
 # 5. Stream processing via ring buffer (bounds memory to O(chunk), ideal for long files)
 python -m concerto render track.flac --layout 7.1 --mode adaptive --stream --out mix_stream.flac
 
-# 6. Validate rendered multichannel output against original stereo reference
-python -m concerto validate mix_71.flac --reference track.flac
+# Compressed AAC works with bundled Windows FFmpeg; other platforms need FFmpeg on PATH
+python -m concerto render track.m4a --layout 7.1 --mode adaptive --out mix_from_aac.flac
+
+# 6. Validate rendered multichannel output against the M4A stereo reference
+python -m concerto validate mix_from_aac.flac --reference track.m4a
 
 # 7. Benchmark multiple profiles with objective spatial metrics
 python -m concerto benchmark track.flac --profiles baseline,adaptive --out reports/
@@ -162,7 +166,7 @@ To compile a standalone Windows `.exe` distribution with PyInstaller:
 ```bash
 python scripts/build_gui.py
 ```
-The self-contained application will be created in `dist/concerto-gui/concerto-gui.exe`.
+The application will be created in `dist/concerto-gui/concerto-gui.exe`. The Windows x64 bundle includes FFmpeg 9.0.1 Essentials and ffprobe. Its separate GPLv3 license, build configuration, and source commit are provided in third_party/ffmpeg/windows-x86_64 and copied into licenses/ffmpeg in the app. The bundle adds about 196 MiB; non-Windows source runs still require FFmpeg on PATH.
 
 ---
 

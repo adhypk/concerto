@@ -4,6 +4,8 @@ numpy>=1.24.0
 scipy>=1.10.0
 soundfile>=0.12.0
 
+# Windows x64 uses bundled FFmpeg; install ffmpeg and ffprobe on PATH on other platforms.
+
 # Acceptance testing & benchmarking
 pytest>=7.4.0
 

@@ -20,7 +20,6 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-import soundfile as sf
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QDragEnterEvent, QDropEvent
 from PySide6.QtWidgets import (
@@ -44,6 +43,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ...audio.decode import read_stereo_preview
+from ...audio.formats import AUDIO_FILE_FILTER, is_supported_audio_file
 from ..widgets.plots import PhaseGoniometerWidget, SpectralCorrelationPlot
 from ..workers import AnalysisWorker
 
@@ -141,7 +142,7 @@ class AnalysisTab(QWidget):
         row.setSpacing(8)
 
         self.input_edit = QLineEdit()
-        self.input_edit.setPlaceholderText("Select or drag & drop stereo audio file (.flac, .wav, .aiff, .mp3)...")
+        self.input_edit.setPlaceholderText("Select stereo audio (.flac, .wav, .m4a, .mp4, .aac, ...)...")
         row.addWidget(self.input_edit, 1)
 
         self.btn_browse = QPushButton("Browse...")
@@ -311,7 +312,7 @@ class AnalysisTab(QWidget):
             self,
             "Select Audio File to Analyze",
             "",
-            "Audio Files (*.flac *.wav *.aiff *.aif *.mp3 *.ogg *.opus);;All Files (*.*)",
+            AUDIO_FILE_FILTER,
         )
         if file_path:
             self.input_edit.setText(file_path)
@@ -322,7 +323,7 @@ class AnalysisTab(QWidget):
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:
         if event.mimeData().hasUrls():
             urls = event.mimeData().urls()
-            if any(url.toLocalFile().lower().endswith((".flac", ".wav", ".aiff", ".aif", ".mp3", ".ogg", ".opus")) for url in urls):
+            if any(is_supported_audio_file(url.toLocalFile()) for url in urls):
                 event.acceptProposedAction()
                 return
         event.ignore()
@@ -364,7 +365,7 @@ class AnalysisTab(QWidget):
 
         # Update goniometer with real audio snippet
         try:
-            data, _ = sf.read(in_path, stop=48000 * 5, dtype="float32", always_2d=True)
+            data, _ = read_stereo_preview(in_path, duration_s=5.0)
             if data.shape[1] >= 2:
                 self.goniometer.set_audio(data[:, 0], data[:, 1])
             elif data.shape[1] == 1:
@@ -408,7 +409,7 @@ class AnalysisTab(QWidget):
         # Calculate crest factor
         try:
             in_path = self.input_edit.text().strip()
-            data, _ = sf.read(in_path, stop=48000 * 5, dtype="float32", always_2d=True)
+            data, _ = read_stereo_preview(in_path, duration_s=5.0)
             peak_val = float(np.max(np.abs(data)))
             rms_val = float(np.sqrt(np.mean(data**2)))
             crest_factor = peak_val / (rms_val + 1e-12)

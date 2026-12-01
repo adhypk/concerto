@@ -43,6 +43,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ...audio.formats import AUDIO_FILE_FILTER
 from ...validate.tests import detect_channel_frequencies
 from ..workers import ValidationWorker
 
@@ -308,7 +309,7 @@ class ValidationTab(QWidget):
             self,
             "Select Original Stereo Reference File",
             "",
-            "Audio Files (*.flac *.wav *.aiff *.aif *.mp3);;All Files (*.*)",
+            AUDIO_FILE_FILTER,
         )
         if file_path:
             self.ref_edit.setText(file_path)

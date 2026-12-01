@@ -28,6 +28,19 @@ def check_prerequisites() -> bool:
         return False
 
     print("  All Python GUI & DSP dependencies present.")
+    if sys.platform == "win32":
+        ffmpeg_root = REPO_ROOT / "third_party" / "ffmpeg" / "windows-x86_64"
+        required = [ffmpeg_root / "bin" / "ffmpeg.exe", ffmpeg_root / "bin" / "ffprobe.exe"]
+        required += [ffmpeg_root / name for name in ("LICENSE", "README.txt", "NOTICE.txt", "SHA256SUMS.txt")]
+        missing = [str(path.relative_to(REPO_ROOT)) for path in required if not path.is_file()]
+        if missing:
+            print("ERROR: Bundled FFmpeg files or notices are missing: " + ", ".join(missing))
+            return False
+        print("  Bundled Windows FFmpeg and GPLv3 notices found.")
+    else:
+        missing_ffmpeg = [name for name in ("ffmpeg", "ffprobe") if not shutil.which(name)]
+        if missing_ffmpeg:
+            print("  NOTE: " + " and ".join(missing_ffmpeg) + " not found on PATH; compressed audio input will need them installed at runtime.")
     return True
 
 

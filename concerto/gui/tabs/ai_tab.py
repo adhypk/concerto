@@ -34,6 +34,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ...audio.formats import AUDIO_FILE_FILTER
 from ..widgets.audio_player import AudioPlayer
 from ..widgets.plots import StemEnergyWidget
 from ..workers import AiEvalWorker
@@ -333,7 +334,7 @@ class AiTab(QWidget):
         # Input audio selector
         src_layout.addWidget(QLabel("Input Audio File:"), 0, 0)
         self.txt_input = QLineEdit()
-        self.txt_input.setPlaceholderText("Select stereo FLAC, WAV, AIFF, MP3, Opus...")
+        self.txt_input.setPlaceholderText("Select stereo FLAC, WAV, AIFF, MP3, Opus, M4A/AAC, MP4...")
         src_layout.addWidget(self.txt_input, 0, 1)
 
         self.btn_browse = QPushButton("Browse...")
@@ -628,7 +629,7 @@ class AiTab(QWidget):
             self,
             "Select Audio File for AI Separation",
             "",
-            "Audio Files (*.flac *.wav *.aiff *.aif *.mp3 *.ogg *.opus);;All Files (*.*)",
+            AUDIO_FILE_FILTER,
         )
         if path:
             self.txt_input.setText(path)

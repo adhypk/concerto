@@ -2,7 +2,8 @@
 fallback for formats libsndfile cannot read (Opus, MP3, M4A/AAC, WavPack...).
 
 The original file is never modified; only decoded float32 PCM leaves this
-module, together with complete source metadata.
+module, together with complete source metadata. FFmpeg handles formats such
+as M4A/AAC/MP4 when libsndfile cannot read them.
 """
 
 from __future__ import annotations
@@ -86,6 +87,7 @@ class StereoStreamReader:
         self.chunk_size = int(chunk_size)
         self._sf: sf.SoundFile | None = None
         self._ffmpeg_proc = None
+        self._ffmpeg_stderr = None
         self._is_ffmpeg = False
 
         try:
@@ -123,22 +125,63 @@ class StereoStreamReader:
             self._is_ffmpeg = True
             self._start_ffmpeg()
 
-    def _start_ffmpeg(self) -> None:
+    def _start_ffmpeg(self, start_frame: int = 0) -> None:
         import subprocess
+        import tempfile
         from .ffmpeg_io import _bin
-        if self._ffmpeg_proc is not None:
-            try:
-                self._ffmpeg_proc.kill()
-            except Exception:
-                pass
-        cmd = [
-            _bin("ffmpeg"), "-v", "error", "-i", self.path,
+
+        self._stop_ffmpeg()
+        cmd = [_bin("ffmpeg"), "-v", "error", "-i", self.path]
+        if start_frame:
+            # Output-side accurate seeking decodes and discards the pre-roll.
+            cmd.extend(["-ss", f"{start_frame / self.sample_rate:.12f}"])
+        cmd.extend([
             "-vn", "-ac", "2", "-ar", str(self.sample_rate),
-            "-f", "f32le", "-c:a", "pcm_f32le", "-"
-        ]
-        self._ffmpeg_proc = subprocess.Popen(
-            cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
-        )
+            "-f", "f32le", "-c:a", "pcm_f32le", "-",
+        ])
+        stderr_file = tempfile.TemporaryFile()
+        try:
+            proc = subprocess.Popen(
+                cmd, stdout=subprocess.PIPE, stderr=stderr_file
+            )
+        except OSError as exc:
+            stderr_file.close()
+            raise RuntimeError(f"Could not start FFmpeg for {self.path}: {exc}") from exc
+        self._ffmpeg_proc = proc
+        self._ffmpeg_stderr = stderr_file
+
+    def _finish_ffmpeg(self) -> tuple[int, str]:
+        proc = self._ffmpeg_proc
+        if proc is None:
+            return 0, ""
+
+        returncode = proc.wait()
+        if proc.stdout is not None:
+            proc.stdout.close()
+        stderr_file = self._ffmpeg_stderr
+        stderr_text = ""
+        if stderr_file is not None:
+            stderr_file.seek(0)
+            stderr_text = stderr_file.read().decode("utf-8", errors="replace").strip()
+            stderr_file.close()
+        self._ffmpeg_proc = None
+        self._ffmpeg_stderr = None
+        return returncode, stderr_text
+
+    def _stop_ffmpeg(self) -> None:
+        proc = self._ffmpeg_proc
+        if proc is not None:
+            try:
+                if proc.poll() is None:
+                    proc.kill()
+                proc.wait()
+            finally:
+                if proc.stdout is not None:
+                    proc.stdout.close()
+                self._ffmpeg_proc = None
+        if self._ffmpeg_stderr is not None:
+            self._ffmpeg_stderr.close()
+            self._ffmpeg_stderr = None
 
     def blocks(self):
         """Yield (left_chunk, right_chunk) arrays of float32."""
@@ -146,31 +189,50 @@ class StereoStreamReader:
             for block in self._sf.blocks(blocksize=self.chunk_size, dtype="float32", always_2d=True):
                 yield np.ascontiguousarray(block[:, 0]), np.ascontiguousarray(block[:, 1])
         else:
-            bytes_per_frame = 2 * 4  # 2 channels * float32
+            proc = self._ffmpeg_proc
+            if proc is None or proc.stdout is None:
+                return
+            bytes_per_frame = 2 * np.dtype(np.float32).itemsize
+            pending = b""
             while True:
-                buf = self._ffmpeg_proc.stdout.read(self.chunk_size * bytes_per_frame)
+                buf = proc.stdout.read(self.chunk_size * bytes_per_frame)
                 if not buf:
                     break
-                arr = np.frombuffer(buf, dtype=np.float32).reshape(-1, 2)
-                yield np.ascontiguousarray(arr[:, 0]), np.ascontiguousarray(arr[:, 1])
+                buf = pending + buf
+                complete_bytes = len(buf) - (len(buf) % bytes_per_frame)
+                pending = buf[complete_bytes:]
+                if complete_bytes:
+                    arr = np.frombuffer(buf[:complete_bytes], dtype=np.float32).reshape(-1, 2)
+                    yield np.ascontiguousarray(arr[:, 0]), np.ascontiguousarray(arr[:, 1])
+
+            returncode, stderr = self._finish_ffmpeg()
+            if pending:
+                detail = f": {stderr}" if stderr else ""
+                raise RuntimeError(
+                    f"FFmpeg returned an incomplete stereo PCM frame for {self.path}{detail}"
+                )
+            if returncode != 0:
+                detail = stderr or "no diagnostic output"
+                raise RuntimeError(
+                    f"FFmpeg stream decode failed (exit code {returncode}) "
+                    f"for {self.path}: {detail}"
+                )
 
     def seek(self, frame: int = 0) -> None:
-        """Rewind to target frame (default 0)."""
+        """Seek to the requested sample frame (default 0)."""
+        frame = int(frame)
+        if frame < 0:
+            raise ValueError("frame must be non-negative")
         if self._sf is not None:
             self._sf.seek(frame)
         else:
-            self._start_ffmpeg()
+            self._start_ffmpeg(start_frame=frame)
 
     def close(self) -> None:
         if self._sf is not None:
             self._sf.close()
             self._sf = None
-        if self._ffmpeg_proc is not None:
-            try:
-                self._ffmpeg_proc.kill()
-            except Exception:
-                pass
-            self._ffmpeg_proc = None
+        self._stop_ffmpeg()
 
     def __enter__(self) -> "StereoStreamReader":
         return self
@@ -182,3 +244,53 @@ class StereoStreamReader:
 def open_stereo_stream(path: str, chunk_size: int = 16384) -> StereoStreamReader:
     """Open a streaming stereo reader for path."""
     return StereoStreamReader(path, chunk_size=chunk_size)
+
+
+def read_stereo_preview(
+    path: str, duration_s: float = 10.0
+) -> tuple[np.ndarray, SourceMetadata]:
+    """Read a short stereo preview without decoding the complete source.
+
+    The streaming path also supports compressed formats handled by FFmpeg, so
+    GUI metadata and waveform previews work for M4A/AAC as well as FLAC/WAV.
+    Peak and RMS in the returned metadata describe the preview segment.
+    """
+    if duration_s <= 0:
+        raise ValueError("preview duration must be positive")
+
+    blocks: list[np.ndarray] = []
+    with open_stereo_stream(path) as reader:
+        sample_rate = reader.sample_rate
+        frame_count = reader.frame_count
+        source_format = reader.format
+        source_subtype = reader.subtype
+        max_frames = max(1, int(round(sample_rate * duration_s)))
+        if frame_count > 0:
+            max_frames = min(max_frames, frame_count)
+
+        frames_read = 0
+        for left, right in reader.blocks():
+            take = min(len(left), max_frames - frames_read)
+            if take > 0:
+                blocks.append(np.column_stack((left[:take], right[:take])))
+                frames_read += take
+            if frames_read >= max_frames:
+                break
+
+    data = (
+        np.concatenate(blocks, axis=0)
+        if blocks
+        else np.empty((0, 2), dtype=np.float32)
+    )
+    peak, rms = measure(data)
+    metadata = SourceMetadata(
+        path=str(path),
+        format=source_format,
+        subtype=source_subtype,
+        sample_rate=int(sample_rate),
+        frame_count=int(frame_count),
+        channels=2,
+        peak=peak,
+        rms=rms,
+    )
+    return data, metadata

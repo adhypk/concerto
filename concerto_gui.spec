@@ -14,6 +14,20 @@ datas = [
 ]
 
 binaries = []
+if sys.platform == "win32":
+    ffmpeg_root = repo_root / "third_party" / "ffmpeg" / "windows-x86_64"
+    ffmpeg_bin = ffmpeg_root / "bin"
+    for name in ("ffmpeg.exe", "ffprobe.exe"):
+        executable = ffmpeg_bin / name
+        if not executable.is_file():
+            raise SystemExit(f"FATAL: bundled FFmpeg executable not found: {executable}")
+        binaries.append((str(executable), "ffmpeg"))
+    for name in ("LICENSE", "README.txt", "NOTICE.txt", "SHA256SUMS.txt"):
+        notice = ffmpeg_root / name
+        if not notice.is_file():
+            raise SystemExit(f"FATAL: bundled FFmpeg notice not found: {notice}")
+        datas.append((str(notice), "licenses/ffmpeg"))
+
 # MinGW emits libconcerto_core.dll; MSVC emits concerto_core.dll. Accept both
 # and fail the build loudly instead of silently shipping the Python fallback.
 native_bin = repo_root / "native" / "build" / "bin"

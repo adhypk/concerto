@@ -15,6 +15,7 @@ import numpy as np
 import soundfile as sf
 
 from ..audio.buffer import measure
+from ..audio.decode import decode_stereo
 from ..audio.layouts import (FLAC_6CH_AS_51, FLAC_8CH, INTERNAL_5_1,
                              INTERNAL_7_1, WAV_6CH, WAV_8CH, permutation)
 
@@ -67,8 +68,14 @@ def validate_file(path: str, reference: str | None = None) -> ValidationResult:
     result = ValidationResult(passed=True)
     info = sf.info(path)
     data, sr = _file_order(path)
-    data = _to_internal(data, sf.info(path).format.lower())  # internal order
+    data = _to_internal(data, info.format.lower())  # internal order
     n_ch = data.shape[1]
+
+    ref = None
+    ref_metadata = None
+    if reference is not None:
+        ref_buffer, ref_metadata = decode_stereo(reference)
+        ref = np.column_stack((ref_buffer.left, ref_buffer.right)).astype(np.float64)
 
     # Channel count
     result.add("channel_count", n_ch in (6, 8), f"{n_ch} channels")
@@ -80,12 +87,11 @@ def validate_file(path: str, reference: str | None = None) -> ValidationResult:
     result.add("clipping", peak <= 1.0 + 1e-9, f"peak={peak:.6f}")
 
     # Duration
-    if reference is not None:
-        ref_info = sf.info(reference)
+    if ref_metadata is not None:
         result.add(
             "duration",
-            info.frames == ref_info.frames and sr == ref_info.samplerate,
-            f"out={info.frames}@{sr}, ref={ref_info.frames}@{ref_info.samplerate}",
+            info.frames == ref_metadata.frame_count and sr == ref_metadata.sample_rate,
+            f"out={info.frames}@{sr}, ref={ref_metadata.frame_count}@{ref_metadata.sample_rate}",
         )
 
     # FLAC integrity: decode already succeeded above; check frame count consistency
@@ -99,9 +105,8 @@ def validate_file(path: str, reference: str | None = None) -> ValidationResult:
     # Sample alignment: with a reference, each front channel must correlate
     # at exactly zero lag. Generic inter-channel lag checks are unreliable on
     # uncorrelated content; channel routing is verified by routing-test.
-    if reference is not None:
-        ref, ref_sr = _file_order(reference)
-        seg = min(len(data), 48000)
+    if ref is not None:
+        seg = min(len(data), len(ref), 48000)
         for i, label in ((0, "FL"), (1, "FR")):
             a = data[:seg, i] - data[:seg, i].mean()
             b = ref[:seg, i] - ref[:seg, i].mean()
@@ -110,10 +115,26 @@ def validate_file(path: str, reference: str | None = None) -> ValidationResult:
             result.add(f"alignment_{label}", abs(lag) <= 1, f"lag={lag} samples")
 
         # Front preservation
-        e_l = float(np.max(np.abs(data[:, 0] - ref[:, 0])))
-        e_r = float(np.max(np.abs(data[:, 1] - ref[:, 1])))
-        result.add("front_preservation", e_l == 0.0 and e_r == 0.0,
-                   f"E_L={e_l:.2e}, E_R={e_r:.2e}")
+        if len(data) == len(ref):
+            e_l = float(np.max(np.abs(data[:, 0] - ref[:, 0])))
+            e_r = float(np.max(np.abs(data[:, 1] - ref[:, 1])))
+            front_tolerance = 0.0
+            if info.subtype.upper().startswith("PCM_"):
+                try:
+                    bits = int(info.subtype.rsplit("_", 1)[1])
+                except ValueError:
+                    pass
+                else:
+                    # Validation reads post-encode PCM, so allow one output LSB.
+                    front_tolerance = 1.0 / (1 << (bits - 1))
+        else:
+            e_l = e_r = float("inf")
+            front_tolerance = 0.0
+        result.add(
+            "front_preservation",
+            e_l <= front_tolerance and e_r <= front_tolerance,
+            f"E_L={e_l:.2e}, E_R={e_r:.2e}, tolerance={front_tolerance:.2e}",
+        )
 
     # Filter stability: all finite
     result.add("stability", bool(np.all(np.isfinite(data))), "finite output")
@@ -135,8 +156,7 @@ def validate_file(path: str, reference: str | None = None) -> ValidationResult:
     # Downmix consistency (frontier spec): MPEG-style fold-down vs the original
     # stereo. Reported as SDR in dB; the baseline renderer must stay well above
     # 10 dB (surround bleed is present but small by construction).
-    if reference is not None:
-        ref, _ = _file_order(reference)
+    if ref is not None:
         seg = min(len(lfd), len(ref), 48000)
         err = lfd[:seg] - ref[:seg, 0]
         num = float(np.sum(ref[:seg, 0] ** 2))

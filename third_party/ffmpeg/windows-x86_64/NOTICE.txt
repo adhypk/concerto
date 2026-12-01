@@ -1,0 +1,13 @@
+FFmpeg runtime bundled with Concerto (Windows x86-64)
+
+Upstream build: FFmpeg 9.0.1 Essentials, static build from Gyan.dev.
+License: GNU General Public License version 3 (GPL-3.0-or-later); see LICENSE.
+The bundled executables are separate third-party programs and remain under
+that license. Concerto's project license does not relicense these binaries.
+
+FFmpeg source commit identified by the vendor build:
+https://github.com/FFmpeg/FFmpeg/commit/bf1b838f2a
+
+The vendor README.txt is preserved verbatim and identifies the build
+configuration and linked component versions. The application package carries
+LICENSE, README.txt, NOTICE.txt, and SHA256SUMS.txt under licenses/ffmpeg.

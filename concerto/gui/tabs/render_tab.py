@@ -20,7 +20,6 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-import soundfile as sf
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QColor, QDragEnterEvent, QDropEvent, QFont, QIcon
 from PySide6.QtWidgets import (
@@ -48,6 +47,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ...audio.decode import read_stereo_preview
+from ...audio.formats import AUDIO_FILE_FILTER, is_supported_audio_file
 from ...dsp.upmix import load_config
 from ..workers import RenderWorker
 
@@ -142,7 +143,7 @@ class RenderTab(QWidget):
         file_row.setSpacing(8)
 
         self.input_edit = QLineEdit()
-        self.input_edit.setPlaceholderText("Select or drag & drop stereo audio file (.flac, .wav, .aiff, .mp3)...")
+        self.input_edit.setPlaceholderText("Select or drag & drop stereo audio (.flac, .wav, .m4a, .mp4, .aac, ...)...")
         self.input_edit.textChanged.connect(self._on_input_path_changed)
         file_row.addWidget(self.input_edit, 1)
 
@@ -450,7 +451,7 @@ class RenderTab(QWidget):
             self,
             "Select Stereo Audio File",
             "",
-            "Audio Files (*.flac *.wav *.aiff *.aif *.mp3 *.ogg *.opus);;All Files (*.*)",
+            AUDIO_FILE_FILTER,
         )
         if file_path:
             self.load_input_file(file_path)
@@ -472,23 +473,14 @@ class RenderTab(QWidget):
             return
 
         try:
-            info = sf.info(path_str)
-            dur_str = _format_time(info.duration)
-            sr_str = f"{info.samplerate:,} Hz"
-            ch_str = f"{info.channels} ({'Stereo' if info.channels == 2 else 'Multi/Mono'})"
+            block, info = read_stereo_preview(path_str, duration_s=10.0)
+            duration = info.frame_count / max(1, info.sample_rate)
+            dur_str = _format_time(duration)
+            sr_str = f"{info.sample_rate:,} Hz"
+            ch_str = f"{info.channels} (Stereo)"
             fmt_str = f"{info.subtype} / {info.format}"
-
-            # Calculate fast peak / RMS approximation from initial block
-            peak_val = 0.0
-            rms_val = 0.0
-            try:
-                # Read up to 10 seconds or 480k samples for responsive preview
-                block, _ = sf.read(path_str, stop=min(int(info.samplerate * 10), info.frames), dtype="float32", always_2d=True)
-                if block.size > 0:
-                    peak_val = float(np.max(np.abs(block)))
-                    rms_val = float(np.sqrt(np.mean(block**2)))
-            except Exception:
-                pass
+            peak_val = float(np.max(np.abs(block))) if block.size else 0.0
+            rms_val = float(np.sqrt(np.mean(block**2))) if block.size else 0.0
 
             peak_str = _format_db(peak_val)
             rms_str = _format_db(rms_val)
@@ -501,9 +493,9 @@ class RenderTab(QWidget):
             self.lbl_rms.setText(f"RMS: {rms_str}")
 
             self._current_input_meta = {
-                "samplerate": info.samplerate,
+                "samplerate": info.sample_rate,
                 "channels": info.channels,
-                "duration": info.duration,
+                "duration": duration,
                 "peak": peak_val,
                 "rms": rms_val,
             }
@@ -575,7 +567,7 @@ class RenderTab(QWidget):
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:
         if event.mimeData().hasUrls():
             urls = event.mimeData().urls()
-            if any(url.toLocalFile().lower().endswith((".flac", ".wav", ".aiff", ".aif", ".mp3", ".ogg", ".opus")) for url in urls):
+            if any(is_supported_audio_file(url.toLocalFile()) for url in urls):
                 event.acceptProposedAction()
                 return
         event.ignore()
@@ -747,7 +739,7 @@ class RenderTab(QWidget):
             self,
             "Select Audio Files for Batch Queue",
             "",
-            "Audio Files (*.flac *.wav *.aiff *.aif *.mp3 *.ogg *.opus);;All Files (*.*)",
+            AUDIO_FILE_FILTER,
         )
         for f in files:
             self._add_to_queue(f)
@@ -756,9 +748,9 @@ class RenderTab(QWidget):
         folder = QFileDialog.getExistingDirectory(self, "Select Folder Containing Audio Files")
         if folder:
             p = Path(folder)
-            for ext in ("*.flac", "*.wav", "*.aiff", "*.aif", "*.mp3", "*.ogg", "*.opus"):
-                for f in p.glob(ext):
-                    self._add_to_queue(str(f))
+            for file_path in sorted(p.iterdir()):
+                if file_path.is_file() and is_supported_audio_file(file_path):
+                    self._add_to_queue(str(file_path))
 
     def _add_to_queue(self, file_path: str) -> None:
         p = Path(file_path).resolve()

@@ -48,6 +48,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ...audio.formats import AUDIO_FILE_FILTER, is_supported_audio_file
 from ..workers import BenchmarkWorker
 
 
@@ -141,7 +142,7 @@ class BenchmarkTab(QWidget):
         file_row = QHBoxLayout()
         file_row.setSpacing(8)
         self.input_edit = QLineEdit()
-        self.input_edit.setPlaceholderText("Select or drag & drop stereo audio file (.flac, .wav, .aiff, .mp3)...")
+        self.input_edit.setPlaceholderText("Select stereo audio (.flac, .wav, .m4a, .mp4, .aac, ...)...")
         file_row.addWidget(self.input_edit, 1)
 
         self.btn_browse = QPushButton("Browse...")
@@ -322,7 +323,7 @@ class BenchmarkTab(QWidget):
             self,
             "Select Audio File for Benchmark",
             "",
-            "Audio Files (*.flac *.wav *.aiff *.aif *.mp3);;All Files (*.*)",
+            AUDIO_FILE_FILTER,
         )
         if file_path:
             self.load_input_file(file_path)
@@ -335,7 +336,7 @@ class BenchmarkTab(QWidget):
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:
         if event.mimeData().hasUrls():
             urls = event.mimeData().urls()
-            if any(url.toLocalFile().lower().endswith((".flac", ".wav", ".aiff", ".aif", ".mp3")) for url in urls):
+            if any(is_supported_audio_file(url.toLocalFile()) for url in urls):
                 event.acceptProposedAction()
                 return
         event.ignore()
