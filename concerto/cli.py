@@ -68,6 +68,8 @@ def cmd_render(args: argparse.Namespace) -> int:
         cfg = load_config(DEFAULT_CFG)
     if args.layout:
         cfg["layout"] = args.layout
+    if getattr(args, "bit_depth", None) is not None:
+        cfg["bit_depth"] = args.bit_depth
     if args.mode == "baseline":
         cfg["adaptive"] = False
         cfg["adaptive_beta"] = False
@@ -390,6 +392,8 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("input")
     r.add_argument("--layout", choices=["5.1", "7.1"], default=None)
     r.add_argument("--mode", choices=["baseline", "adaptive"], default="baseline")
+    r.add_argument("--bit-depth", type=int, choices=[16, 24], default=None,
+                   help="FLAC output precision (defaults to the selected preset)")
     r.add_argument("--ai", choices=["off", "on"], default="off")
     r.add_argument("--onnx-model", default=None, help="path to ONNX stem model (Intel Arc / DirectML accelerated)")
     r.add_argument("--no-cache", action="store_true", default=False, help="disable stem caching")

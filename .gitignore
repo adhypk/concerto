@@ -12,3 +12,9 @@ dist/
 build/
 routing_test.flac
 demo_stereo.flac
+docs/
+# Tauri build output and staged Python engine resources
+target/
+src-tauri/target/
+src-tauri/gen/
+src-tauri/resources/engine/

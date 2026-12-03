@@ -16,6 +16,8 @@ from pathlib import Path
 
 import numpy as np
 
+_WINDOWS_NO_CONSOLE = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
 
 class FfmpegUnavailable(RuntimeError):
     pass
@@ -61,6 +63,7 @@ def probe(path: str) -> dict:
             [_bin("ffprobe"), "-v", "error", "-print_format", "json",
              "-show_streams", "-show_format", path],
             capture_output=True, text=True, check=True,
+            creationflags=_WINDOWS_NO_CONSOLE,
         )
     except subprocess.CalledProcessError as exc:
         detail = (exc.stderr or "").strip()
@@ -95,6 +98,7 @@ def ffmpeg_decode_stereo(path: str) -> tuple[np.ndarray, int, dict]:
          "-vn", "-ac", "2", "-ar", str(src_sr),
          "-f", "f64le", "-c:a", "pcm_f64le", "-"],
         stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        creationflags=_WINDOWS_NO_CONSOLE,
     )
     stdout_data, stderr_data = proc.communicate()
     if proc.returncode != 0:

@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#171c20">
+    <title>Concerto</title>
+    <link rel="stylesheet" href="styles.css">
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="rail" aria-label="Workspaces">
+        <a class="brand" href="#render" aria-label="Concerto home">
+          <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+          <span>Concerto</span>
+        </a>
+        <nav class="workspace-nav" id="workspace-nav">
+          <button class="nav-item active" data-view="render" aria-current="page"><span class="nav-glyph">◫</span><span>Render</span></button>
+          <button class="nav-item" data-view="analysis"><span class="nav-glyph">⌁</span><span>Analysis</span></button>
+          <button class="nav-item" data-view="validation"><span class="nav-glyph">✓</span><span>Validation</span></button>
+          <button class="nav-item" data-view="benchmark"><span class="nav-glyph">≋</span><span>Benchmarks</span></button>
+          <button class="nav-item" data-view="ai"><span class="nav-glyph">◉</span><span>HTDemucs</span><span class="nav-feature">AI</span></button>
+          <button class="nav-item" data-view="routing"><span class="nav-glyph">⌖</span><span>Routing</span></button>
+          <button class="nav-item" data-view="presets"><span class="nav-glyph">≡</span><span>Presets</span></button>
+          <button class="nav-item" data-view="diagnostics"><span class="nav-glyph">⌁</span><span>System</span></button>
+        </nav>
+        <div class="rail-footer">
+          <span class="engine-dot" id="engine-dot" aria-hidden="true"></span>
+          <span id="engine-label">Engine ready</span>
+        </div>
+      </aside>
+
+      <main class="main-shell">
+        <header class="topbar">
+          <div class="topbar-context">
+            <p class="eyebrow" id="context-label">WORKSPACE</p>
+            <h1 id="view-title">Render studio</h1>
+          </div>
+          <div class="topbar-actions">
+            <span class="native-status"><span class="status-pip"></span><span id="native-label">DSP core</span></span>
+            <button class="icon-button" id="settings-button" aria-label="Open settings" title="Settings">⚙</button>
+          </div>
+        </header>
+
+        <section class="view-panel" id="view-panel" aria-live="polite"></section>
+
+        <section class="queue-dock" aria-label="Job queue">
+          <div class="queue-head">
+            <div class="queue-title"><span class="queue-mark"></span><h2>Activity</h2><span class="queue-count" id="queue-count">0</span></div>
+            <div class="queue-actions">
+              <span class="dock-status" id="dock-status">Ready for audio</span>
+              <button class="text-button" id="clear-activity">Clear finished</button>
+            </div>
+          </div>
+          <div class="activity-list" id="activity-list">
+            <p class="activity-empty">Choose a source to start a render or analysis.</p>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <dialog id="settings-dialog" class="settings-dialog">
+      <form method="dialog">
+        <div class="dialog-head"><div><p class="eyebrow">PREFERENCES</p><h2>Workspace settings</h2></div><button class="icon-button" value="cancel" aria-label="Close">×</button></div>
+        <label class="field-label" for="settings-output">Default output folder</label>
+        <div class="path-control"><input id="settings-output" type="text" readonly placeholder="Choose a folder"><button type="button" class="secondary-button" id="settings-browse">Browse</button></div>
+        <p class="help-copy">PyTorch and Demucs are included. If HTDemucs model weights are missing, Concerto downloads them when you first run an AI job and keeps them in your user cache.</p>
+        <div class="dialog-actions"><button class="secondary-button" value="cancel">Close</button><button class="primary-button" type="button" id="save-settings">Save settings</button></div>
+      </form>
+    </dialog>
+    <script src="app.js"></script>
+  </body>
+</html>

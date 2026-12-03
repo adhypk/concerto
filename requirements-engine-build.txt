@@ -1,0 +1,10 @@
+# Runtime and builder versions used for the shipped PyTorch/HTDemucs sidecar.
+# Install into a clean virtual environment with the matching Python release.
+--extra-index-url https://download.pytorch.org/whl/cpu
+numpy==2.5.4
+scipy==1.18.1
+soundfile==0.14.0
+torch==2.15.0
+torchaudio==2.11.1
+demucs==4.1.0
+pyinstaller==6.22.3

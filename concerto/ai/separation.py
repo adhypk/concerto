@@ -87,7 +87,11 @@ def _compute_audio_hash(left: np.ndarray, right: np.ndarray, sample_rate: int,
 
 
 def _cache_path(audio_hash: str, cache_dir: str | Path | None = None) -> Path:
-    base = Path(cache_dir) if cache_dir else Path(".concerto_cache") / "stems"
+    if cache_dir:
+        base = Path(cache_dir)
+    else:
+        cache_root = os.environ.get("CONCERTO_CACHE_DIR")
+        base = Path(cache_root) / "stems" if cache_root else Path(".concerto_cache") / "stems"
     base.mkdir(parents=True, exist_ok=True)
     return base / f"{audio_hash}.npz"
 

@@ -14,8 +14,8 @@ Complete specifications, mathematical derivations, and QA criteria are documente
 - [x] **Milestone 2 — Native C++20 Core**: High-throughput C++20 shared library (`libconcerto_core.dll` / `.so`) with radix-2 float64 FFT, vectorized chunk renderer, and ctypes bridge. Renders offline at **40×–50× realtime** (approx. 0.002 s per second of audio), with identical float32 output to the Python reference within $< 10^{-4}$ deviation.
 - [x] **Milestone 3 — Adaptive Controller**: Signal-adaptive cross-feed parameter $\beta(t) \in [0.15, 0.90]$ steered by side-dominance directness ($\tau = 1.5\text{ s}$). Dual-timescale transient envelope protection ($\tau = 50\text{ ms}$) dips decorrelation intensity at attacks to eliminate transient smearing, boosting fold-down SDR from $10.9\text{ dB}$ to $13.9\text{ dB}$.
 - [x] **Milestone 4 (Stage a) — Neural Vocal Centre & QA Harness**: Flag-gated (`--ai on`) vocal separation using `htdemucs` (PyTorch). Includes a strict 4-point acceptance harness (timeline alignment $\le 4$ samples, recombination residual $\ge 20\text{ dB}$, transient envelope jump $\le 3.0$, stereo correlation $\ge -0.95$). Stems meeting criteria yield a smoothed vocal presence gate ($V$) for center-channel placement (`centre_mode = "vocal_mask"`) while preserving $FL/FR$ bit-identically.
-- [x] **Desktop GUI Workstation**: Full-featured Qt6 (`PySide6`) desktop application with 8 dedicated workspaces, hardware-accelerated `pyqtgraph` 2D spectral plots, Lissajous stereo vectorscope, interactive 5.1/7.1 speaker layout diagram, and low-latency audio auditioning with real-time MPEG fold-down headphone downmixing.
-- [x] **Standalone Windows Distribution**: Packaged via PyInstaller into `dist/concerto-gui/concerto-gui.exe`, bundling the native C++20 DSP core, preset configurations, and GUI runtime.
+- [x] **Legacy Qt GUI**: The existing `PySide6` workstation remains available through `python run_gui.py` while the new desktop client is migrated.
+- [ ] **Tauri Desktop Migration**: The new Rust-hosted interface and bundled Python/C++ engine are under development. The Windows package includes PyTorch and Demucs; users do not need to install Python AI dependencies.
 
 ---
 
@@ -25,8 +25,8 @@ Complete specifications, mathematical derivations, and QA criteria are documente
 - **Python**: Python 3.10+ (tested through 3.15).
 - **Core DSP Dependencies**: `numpy>=1.24.0`, `scipy>=1.10.0`, `soundfile>=0.12.0`.
 - **Compressed audio input**: Windows x64 includes FFmpeg 9.0.1 for M4A/AAC/MP4, MP3, and Opus; Linux/macOS source runs need ffmpeg and ffprobe on PATH. FLAC, WAV, and AIFF use libsndfile.
-- **Desktop GUI Dependencies**: `PySide6>=6.6.0`, `pyqtgraph>=0.13.0`, `sounddevice>=0.4.6`.
-- **Optional AI Dependencies**: `torch>=2.0.0`, `demucs>=4.0.0`.
+- **Legacy GUI Dependencies**: `PySide6>=6.6.0`, `pyqtgraph>=0.13.0`, `sounddevice>=0.4.6`.
+- **Python source / legacy AI dependencies**: `torch>=2.0.0`, `demucs>=4.0.0`. The Tauri Windows package carries its own CPU PyTorch, torchaudio, and Demucs runtime.
 - **C++ Compiler** (optional, for rebuilding native core): CMake 3.20+ with MinGW-w64, MSVC, GCC 11+, or Clang 13+.
 
 ---
@@ -160,13 +160,35 @@ Coverage includes:
 
 ---
 
-## Standalone Executable Build
+## Windows Desktop Build
 
-To compile a standalone Windows `.exe` distribution with PyInstaller:
-```bash
-python scripts/build_gui.py
+The Tauri build is for Windows x64 and requires Rust with the MSVC target, Visual Studio C++ Build Tools plus the Windows SDK, CMake, and the Tauri CLI. Install the pinned Python engine dependencies from `requirements-engine-build.txt` in a dedicated Python environment. Build the C++ core first if `native/build/bin/libconcerto_core.dll` is absent, then create the Python sidecar:
+
+```powershell
+python -m pip install -r requirements-engine-build.txt
+cargo install tauri-cli --version ^2
+cmake -S native -B native/build -DCMAKE_BUILD_TYPE=Release
+cmake --build native/build --config Release
+python scripts/build_engine.py
 ```
-The application will be created in `dist/concerto-gui/concerto-gui.exe`. The Windows x64 bundle includes FFmpeg 9.0.1 Essentials and ffprobe. Its separate GPLv3 license, build configuration, and source commit are provided in third_party/ffmpeg/windows-x86_64 and copied into licenses/ffmpeg in the app. The bundle adds about 196 MiB; non-Windows source runs still require FFmpeg on PATH.
+
+For Tauri UI development, open a Developer PowerShell in the repository and run:
+
+```powershell
+cd src-tauri
+cargo tauri dev
+```
+
+Create either distribution from the same engine payload:
+
+```powershell
+python scripts/build_gui.py --onedir   # portable folder and ZIP in dist/
+python scripts/build_gui.py --onefile  # one NSIS setup executable in dist/
+```
+
+The Tauri app opens without starting Python or PyTorch; the engine starts when a job is submitted. PyTorch, torchaudio, Demucs, the C++ DSP core, FFmpeg, presets, and FFmpeg notices are shipped in both variants. The HTDemucs checkpoint is retrieved automatically the first time an AI job runs if it is not already cached under the app's user data. That first AI run needs network access; users do not install Python packages.
+
+Until the Tauri workflows reach feature parity, use `python run_gui.py` for the existing Qt workstation. Its older PyInstaller build remains available with `python scripts/build_gui.py --legacy-pyside`; non-Windows source runs need FFmpeg on `PATH`.
 
 ---
 
