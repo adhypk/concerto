@@ -6,6 +6,7 @@ repo_root = Path(SPECPATH).resolve()
 datas = [(str(repo_root / "configs"), "configs")]
 binaries = []
 hidden_imports = [
+    "numpy.core.multiarray",  # NumPy 2.x compat shim, needed by torch.load's unpickler
     "concerto",
     "concerto.cli",
     "concerto.native",
@@ -70,7 +71,7 @@ analysis = Analysis(
         "PySide6", "shiboken6", "pyqtgraph", "sounddevice", "onnxruntime",
         "onnx", "onnxscript", "pytest", "IPython", "jupyter", "notebook",
         "matplotlib", "tkinter", "librosa", "numba", "llvmlite", "pyarrow",
-        "PIL", "torch.distributed", "torch.onnx", "torch.testing",
+        "PIL", "torch.onnx",
         "torch._dynamo", "torch._inductor", "torch.utils.tensorboard",
     ],
     noarchive=False,
